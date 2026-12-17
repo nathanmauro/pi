@@ -195,7 +195,7 @@ function getMessageFromEntry(entry: SessionEntry, edit?: ContextEditEntry): Agen
  * This ensures we keep the most recent context when the branch is too long.
  *
  * Also collects file operations from:
- * - Tool calls in assistant messages
+ * - Tool calls in assistant messages and nested calls recorded on tool results
  * - Existing branch_summary entries' details (for cumulative tracking)
  *
  * @param entries - Entries in chronological order
@@ -233,7 +233,14 @@ export function prepareBranchEntries(entries: SessionEntry[], tokenBudget: numbe
 	// Second pass: walk from newest to oldest, adding messages until token budget
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
-		const message = getMessageFromEntry(entry, edits.get(entry.id));
+		const edit = edits.get(entry.id);
+		// Tool results are not summarized (context is in the assistant's tool call),
+		// but file tracking needs the codemode calls recorded on them
+		if (entry.type === "message" && entry.message.role === "toolResult") {
+			for (const result of projectContextEntry(entry, edit)) extractFileOpsFromMessage(result, fileOps);
+			continue;
+		}
+		const message = getMessageFromEntry(entry, edit);
 		if (!message) continue;
 
 		// Extract file ops from assistant messages (tool calls)
