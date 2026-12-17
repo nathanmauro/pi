@@ -25,7 +25,7 @@ import { completeSummarization, estimateTokens, getSummarizationFailure } from "
 import {
 	computeFileLists,
 	createFileOps,
-	extractFileOpsFromMessage,
+	extractFileOpsFromMessages,
 	type FileOperations,
 	formatFileOperations,
 	SUMMARIZATION_SYSTEM_PROMPT,
@@ -230,21 +230,24 @@ export function prepareBranchEntries(entries: SessionEntry[], tokenBudget: numbe
 		if (entry.type === "context_edit") edits.set(entry.targetId, entry);
 	}
 
+	// Every message the walk reaches, newest first, for file tracking
+	const reached: AgentMessage[] = [];
+
 	// Second pass: walk from newest to oldest, adding messages until token budget
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
 		const edit = edits.get(entry.id);
 		// Tool results are not summarized (context is in the assistant's tool call),
-		// but file tracking needs the codemode calls recorded on them
+		// but file tracking needs them for codemode calls and to tell which reads failed
 		if (entry.type === "message" && entry.message.role === "toolResult") {
-			for (const result of projectContextEntry(entry, edit)) extractFileOpsFromMessage(result, fileOps);
+			reached.push(...projectContextEntry(entry, edit));
 			continue;
 		}
 		const message = getMessageFromEntry(entry, edit);
 		if (!message) continue;
 
-		// Extract file ops from assistant messages (tool calls)
-		extractFileOpsFromMessage(message, fileOps);
+		// File tracking covers every message reached, also one that does not fit the budget
+		reached.push(message);
 
 		const tokens = estimateTokens(message);
 
@@ -264,6 +267,8 @@ export function prepareBranchEntries(entries: SessionEntry[], tokenBudget: numbe
 		messages.unshift(message);
 		totalTokens += tokens;
 	}
+
+	extractFileOpsFromMessages(reached.reverse(), fileOps);
 
 	return { messages, fileOps, totalTokens };
 }

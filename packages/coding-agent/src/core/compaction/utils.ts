@@ -3,7 +3,7 @@
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { contentText, type Message } from "@earendil-works/pi-ai";
+import { contentText, type Message, type ToolCall } from "@earendil-works/pi-ai";
 import { sliceHead } from "../tools/truncate.ts";
 
 // ============================================================================
@@ -25,13 +25,56 @@ export function createFileOps(): FileOperations {
 }
 
 /**
- * Extract file operations from tool calls in an assistant message, or from the nested calls
- * recorded on a tool result.
+ * Extract file operations from the tool calls in `messages` (in order, with
+ * their results) and from the nested calls recorded on tool results.
+ *
+ * A read whose result is an error is left out. Edits and writes that failed
+ * stay listed: an error does not mean the file is unchanged (an abort after the
+ * write, a write that failed partway, or an afterToolCall hook that marked the
+ * call as failed).
  */
-export function extractFileOpsFromMessage(message: AgentMessage, fileOps: FileOperations): void {
+export function extractFileOpsFromMessages(messages: AgentMessage[], fileOps: FileOperations): void {
+	const failedReads = collectFailedReads(messages);
+	for (const message of messages) extractFileOpsFromMessage(message, fileOps, failedReads);
+}
+
+/**
+ * The read calls in `messages` whose result is an error.
+ *
+ * A result belongs to the call with its id in the nearest assistant message
+ * before it, because providers may reuse ids across responses, and each call
+ * takes one result. An id that two calls of one message share matches neither.
+ */
+function collectFailedReads(messages: AgentMessage[]): Set<ToolCall> {
+	const failed = new Set<ToolCall>();
+	let callsById = new Map<string, ToolCall | undefined>();
+	for (const message of messages) {
+		if (message.role === "assistant") {
+			callsById = new Map();
+			for (const block of message.content) {
+				if (block.type !== "toolCall") continue;
+				callsById.set(block.id, callsById.has(block.id) ? undefined : block);
+			}
+		} else if (message.role === "toolResult") {
+			const call = callsById.get(message.toolCallId);
+			callsById.delete(message.toolCallId);
+			if (message.isError && call?.name === "read") failed.add(call);
+		}
+	}
+	return failed;
+}
+
+function extractFileOpsFromMessage(
+	message: AgentMessage,
+	fileOps: FileOperations,
+	failedReads: ReadonlySet<ToolCall>,
+): void {
 	if (message.role === "toolResult") {
 		// Calls made from codemode scripts are recorded on the script's result.
-		for (const call of message.nestedCalls?.calls ?? []) addFileOp(call.name, call.arguments, fileOps);
+		for (const call of message.nestedCalls?.calls ?? []) {
+			if (call.name === "read" && call.status === "error") continue;
+			addFileOp(call.name, call.arguments, fileOps);
+		}
 		return;
 	}
 	if (message.role !== "assistant") return;
@@ -41,6 +84,7 @@ export function extractFileOpsFromMessage(message: AgentMessage, fileOps: FileOp
 		if (typeof block !== "object" || block === null) continue;
 		if (!("type" in block) || block.type !== "toolCall") continue;
 		if (!("arguments" in block) || !("name" in block)) continue;
+		if (failedReads.has(block)) continue;
 		addFileOp(block.name, block.arguments as Record<string, unknown> | undefined, fileOps);
 	}
 }

@@ -1,7 +1,7 @@
 import type { ToolResultMessage } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
 import { prepareBranchEntries } from "../src/core/compaction/branch-summarization.ts";
-import { computeFileLists, createFileOps, extractFileOpsFromMessage } from "../src/core/compaction/utils.ts";
+import { computeFileLists, createFileOps, extractFileOpsFromMessages } from "../src/core/compaction/utils.ts";
 import type { SessionEntry } from "../src/core/session-manager.ts";
 
 const result: ToolResultMessage = {
@@ -28,7 +28,7 @@ function resultEntry(id: string, message: ToolResultMessage): SessionEntry {
 describe("compaction file operations", () => {
 	it("include files touched by nested calls recorded on tool results", () => {
 		const fileOps = createFileOps();
-		extractFileOpsFromMessage(result, fileOps);
+		extractFileOpsFromMessages([result], fileOps);
 		expect(computeFileLists(fileOps)).toEqual({ readFiles: ["a.ts"], modifiedFiles: ["b.ts"] });
 	});
 
